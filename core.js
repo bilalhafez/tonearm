@@ -152,21 +152,61 @@ const text = v => (Array.isArray(v) ? v.join(', ') : v == null ? '' : String(v))
 /** Letters and digits only, so nothing typed can be read as search syntax. */
 export const searchWords = typed => (typed.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(w => !['and', 'or', 'not'].includes(w));
 
-/** Netlabels publish their own releases for free; only licensed ones are asked for. */
-export function searchURL(typed, genre, page) {
-  const q = ['collection:netlabels', 'mediatype:audio', 'licenseurl:(*creativecommons.org*)'];
-  const words = searchWords(typed).join(' AND ');
-  if (words) q.push(`(title:(${words}) OR creator:(${words}) OR subject:(${words}))`);
-  if (genre) q.push(`subject:("${genre}")`);
-  return 'https://archive.org/advancedsearch.php?' + new URLSearchParams({
-    q: q.join(' AND '), 'fl[]': 'identifier,title,creator,year,licenseurl', 'sort[]': 'downloads desc', rows: PAGE, page, output: 'json',
-  });
+// Words people add to a search that rarely appear in the song's real name.
+const EXTRA = new Set(['remix', 'mix', 'version', 'song', 'songs', 'music', 'mp3', 'free', 'download', 'official', 'video', 'audio', 'lyrics', 'full', 'hd', 'by']);
+/** The words that name the song: "ti amo remix" is "ti amo". */
+export function mainWords(words) {
+  const main = words.filter(w => !EXTRA.has(w));
+  return main.length ? main : words;
 }
 
-export const parseSearch = json => json.response.docs.map(d => ({
-  id: d.identifier, title: text(d.title) || d.identifier, artist: text(d.creator) || 'Unknown artist',
-  year: text(d.year), licence: Array.isArray(d.licenseurl) ? d.licenseurl[0] : d.licenseurl,
-}));
+/**
+ * Looks in two collections that artists and labels publish to for free, and
+ * only at releases that carry a Creative Commons or public domain licence.
+ * Descriptions are searched too, because they usually list the songs.
+ */
+export function searchURL(words, genre, page) {
+  const q = ['collection:(netlabels OR jamendo-albums)', 'mediatype:audio', 'licenseurl:(*creativecommons.org*)'];
+  if (words.length) {
+    const all = words.join(' AND '), phrase = `"${words.join(' ')}"`;
+    q.push(`(title:(${phrase})^20 OR title:(${all})^10 OR creator:(${all})^8 OR description:(${phrase})^6 OR subject:(${all})^2 OR (${all}))`);
+  }
+  if (genre) q.push(`subject:("${genre}")`);
+  const ask = { q: q.join(' AND '), 'fl[]': 'identifier,title,creator,year,licenseurl', rows: PAGE, page, output: 'json' };
+  if (!words.length) ask['sort[]'] = 'downloads desc'; // With words, best match first.
+  return 'https://archive.org/advancedsearch.php?' + new URLSearchParams(ask);
+}
+
+export const parseSearch = json => json.response.docs.map(d => {
+  const artist = text(d.creator) || 'Unknown artist', title = text(d.title) || d.identifier;
+  return {
+    id: d.identifier, title: title.startsWith(`${artist} - `) ? title.slice(artist.length + 3) : title, artist,
+    year: text(d.year), licence: Array.isArray(d.licenseurl) ? d.licenseurl[0] : d.licenseurl,
+  };
+});
+
+const tokens = s => plain(s).match(/[\p{L}\p{N}@]+/gu) || [];
+/** Same word, or the start of it. "R@MIX" counts as "remix". */
+const fits = (token, word) => token === word || (word.length > 2 && [...word].every((c, i) => token[i] === c || token[i] === '@'));
+const has = (list, words) => words.every(w => list.some(t => fits(t, w)));
+export const isExact = (track, words) => has(tokens(`${track.title} ${track.artist}`), words.map(plain));
+
+/** Songs that fit the words, best first. An artist's name alone brings a few of their songs. */
+export function findSongs(tracks, words) {
+  const main = mainWords(words).map(plain), perAlbum = new Map();
+  const scored = tracks.flatMap(track => {
+    const title = tokens(track.title), both = [...title, ...tokens(track.artist)];
+    if (!main.length || !has(both, main)) return [];
+    const inTitle = has(title, main);
+    if (!inTitle && !main.some(w => has(title, [w]))) {
+      const seen = perAlbum.get(track.albumId) || 0;
+      perAlbum.set(track.albumId, seen + 1);
+      if (seen >= 3) return [];
+    }
+    return [{ track, score: (isExact(track, words) ? 100 : 0) + (inTitle ? 50 : 0) + (title.join(' ').includes(main.join(' ')) ? 25 : 0) - title.length }];
+  });
+  return scored.sort((a, b) => b.score - a.score).map(x => x.track);
+}
 
 const path = (id, name) => `${encodeURIComponent(id)}/${name.split('/').map(encodeURIComponent).join('/')}`;
 export const streamURL = (id, name) => `https://archive.org/download/${path(id, name)}`;

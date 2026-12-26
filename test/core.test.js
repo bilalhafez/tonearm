@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Queue, albums, clock, licenceName, matching, parseSearch, parseTime, parseTracks, saveURL, searchURL, searchWords } from '../core.js';
+import { Queue, findSongs, mainWords, albums, clock, licenceName, matching, parseSearch, parseTime, parseTracks, saveURL, searchURL, searchWords } from '../core.js';
 
 const ids = ['a', 'b', 'c', 'd', 'e'];
 const order = q => q.entries.map(e => e.trackId).join('');
@@ -56,7 +56,7 @@ test('adding to an empty queue', () => { const q = new Queue(); q.add(['a'], tru
 
 test('search text cannot change the query', () => {
   assert.deepEqual(searchWords('AC/DC "live") OR (x'), ['ac', 'dc', 'live', 'x']);
-  const q = new URL(searchURL('sun & moon', 'jazz', 2)).searchParams.get('q');
+  const q = new URL(searchURL(searchWords('sun & moon'), 'jazz', 2)).searchParams.get('q');
   assert.match(q, /title:\(sun AND moon\)/);
   assert.match(q, /licenseurl:/);
 });
@@ -80,4 +80,16 @@ test('albums, search and small text', () => {
   assert.equal(matching([s('Halo', 'Beyoncé', 'I'), s('Hello', 'Adele', '25')], 'beyonce halo').length, 1);
   assert.equal(clock(3725), '1:02:05'); assert.equal(clock(NaN), '0:00'); assert.equal(parseTime('1:02:03'), 3723); assert.equal(parseTime('x'), 0);
   assert.equal(licenceName('http://creativecommons.org/licenses/by-nc-sa/3.0/'), 'CC BY-NC-SA 3.0');
+});
+test('finds songs by name', () => {
+  const s = (title, artist, albumId = title) => ({ title, artist, albumId });
+  const list = [s('Jessica ti amo and Euphor R@MIX!!', 'Ignazio Vinciguerra'), s('Gratis', 'Tiamo'), s('Ti amo', 'Someone'), s('April Showers', 'ProleteR', 'x'), ...['A', 'B', 'C', 'D'].map(t => s(t, 'ProleteR', 'x'))];
+  const find = typed => findSongs(list, searchWords(typed)).map(t => t.title);
+  assert.deepEqual(find('ti amo remix'), ['Jessica ti amo and Euphor R@MIX!!', 'Ti amo']);
+  assert.deepEqual(find('proleter april'), ['April Showers']);
+  assert.equal(find('proleter').length, 3);
+  assert.deepEqual(mainWords(['remix']), ['remix']);
+});
+test('album titles drop a repeated artist name', () => {
+  assert.equal(parseSearch({ response: { docs: [{ identifier: 'j', title: 'Ann - Blue', creator: 'Ann' }] } })[0].title, 'Blue');
 });

@@ -28,11 +28,11 @@ const preview = new Audio();
 let previewing = '';
 const saved = JSON.parse(localStorage.getItem('tonearm') || '{}');
 const state = { tab: 'home', stack: [], section: saved.section || 'songs', order: saved.order || 'title', search: '', queueOpen: false, editing: false, dragging: false };
-const free = { typed: '', genre: '', page: 0, albums: [], more: true, loading: false, error: '', ticket: 0, open: new Map() };
+const free = { typed: '', genre: '', page: 0, albums: [], more: true, loading: false, error: '', ticket: 0, open: new Map(), songs: [], finding: false, loose: false };
 let shown = []; // Songs on screen, in order: what a tap on one of them plays.
 let confirmed; // What the open sheet's main button does.
 
-const GENRES = ['ambient', 'electronic', 'techno', 'hip hop', 'jazz', 'rock', 'folk', 'classical', 'experimental', 'dub'];
+const GENRES = ['pop', 'house', 'ambient', 'electronic', 'techno', 'hip hop', 'jazz', 'rock', 'folk', 'classical', 'experimental', 'dub'];
 const isApple = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 
@@ -88,13 +88,16 @@ const screens = {
   free() {
     const active = downloads.jobs.size;
     return header('Free Music', active ? iconButton('downloads', 'free', `Downloads: ${active}`, { on: true }) : '')
-      + `<form data-act="findFree"><input id="findFree" class="field" type="search" enterkeyhint="search" placeholder="Artist, album or style" aria-label="Search free music" value="${esc(free.typed)}" autocomplete="off"></form>
-      <p class="soft" style="margin-bottom:14px">Tap an album, then Download. The songs go to your Library and play offline.</p>
+      + `<form data-act="findFree"><input id="findFree" class="field" type="search" enterkeyhint="search" placeholder="Song, artist or style" aria-label="Search free music" value="${esc(free.typed)}" autocomplete="off"></form>
+      <p class="soft" style="margin-bottom:14px">Type a song's name, or tap an album. Downloaded songs go to your Library and play offline.</p>
       <div class="chips">${GENRES.map(g => `<button data-act="genre" data-arg="${g}" aria-pressed="${g === free.genre}">${g[0].toUpperCase() + g.slice(1)}</button>`).join('')}</div>
+      ${free.songs.length ? `<section><h2>Songs</h2>${free.loose ? `<p class="soft">No exact match for “${esc(free.typed)}”. These are the closest free songs.</p>` : ''}<ul class="rows">${free.songs.map(freeRow).join('')}</ul></section>`
+        : free.finding ? '<p class="soft" style="margin-bottom:16px">Looking for songs…</p>' : ''}
+      ${free.typed && free.albums.length ? '<h2 style="margin-bottom:12px">Albums</h2>' : ''}
       <div class="grid">${free.albums.map(a => tile('freeAlbum', a.id, a.title, a.artist, core.coverURL(a.id))).join('')}</div>`
       + (free.error ? empty("Couldn't load free music", esc(free.error), '<button class="pill main" data-act="retryFree">Try again</button>')
         : free.loading ? '<p class="soft" style="text-align:center;padding:24px">Loading…</p>'
-          : !free.albums.length ? empty('No free albums found', 'Try an artist, a label or a mood, or pick another genre.')
+          : !free.albums.length ? empty('No free music found', 'Most famous songs are not given away for free, so they are not here. Try fewer words, another song, or a style.')
             : free.more ? '<p id="more" style="height:60px"></p>' : '');
   },
 
@@ -219,27 +222,45 @@ function toast(text) { $('toast').textContent = text; $('toast').classList.add('
 
 // --- Free music ---
 
-async function getJSON(url) {
-  const reply = await fetch(url).catch(() => { throw new Error('Check your internet connection and try again.'); });
+async function getJSON(url, limit = 30000) {
+  const reply = await fetch(url, { signal: AbortSignal.timeout(limit) }).catch(() => { throw new Error('Check your internet connection and try again.'); });
   if (!reply.ok) throw new Error(`The Internet Archive didn't answer properly (code ${reply.status}). Try again in a minute.`);
   return reply.json();
 }
 async function loadFree(restart) {
-  if (restart) Object.assign(free, { page: 0, albums: [], more: true, loading: false });
+  if (restart) Object.assign(free, { page: 0, albums: [], more: true, loading: false, songs: [], finding: false, loose: false });
   if (free.loading || !free.more) return;
   const ticket = ++free.ticket;
   Object.assign(free, { loading: true, error: '' });
   if (page().name === 'free') draw();
   try {
-    const found = core.parseSearch(await getJSON(core.searchURL(free.typed, free.genre, free.page + 1)));
+    const words = core.searchWords(free.typed), main = core.mainWords(words), ask = w => getJSON(core.searchURL(w, free.genre, free.page + 1)).then(core.parseSearch);
+    // "ti amo remix" is searched as typed and as "ti amo", since few titles hold every word.
+    const lists = await Promise.all(main.length < words.length ? [ask(words), ask(main)] : [ask(words)]);
     if (ticket !== free.ticket) return;
+    const found = lists.flat().filter((a, i, all) => all.findIndex(b => b.id === a.id) === i);
+    if (words.length && !free.page) findSongs(found.slice(0, 16), words, ticket);
     const known = new Set(free.albums.map(a => a.id));
     free.albums.push(...found.filter(a => !known.has(a.id)));
     free.page++;
-    free.more = found.length === core.PAGE;
+    free.more = lists.some(l => l.length === core.PAGE);
   } catch (error) { if (ticket !== free.ticket) return; free.error = error.message; }
   free.loading = false;
   if (page().name === 'free') draw();
+}
+/** Opens the best albums to show the songs themselves, ready to play or download. */
+async function findSongs(found, words, ticket) {
+  free.finding = true;
+  await Promise.all(found.map(async album => {
+    if (free.open.get(album.id)?.tracks) return;
+    try { free.open.set(album.id, { album, tracks: core.parseTracks(await getJSON(`https://archive.org/metadata/${encodeURIComponent(album.id)}`, 7000), album) }); } catch { /* The album is still listed below. */ }
+  }));
+  // Shown all at once, so the list doesn't move under your finger.
+  if (ticket !== free.ticket) return;
+  free.finding = false;
+  free.songs = core.findSongs(found.flatMap(a => free.open.get(a.id)?.tracks || []), words).slice(0, 20);
+  free.loose = free.songs.length > 0 && !core.isExact(free.songs[0], words);
+  if (page().name === 'free') redraw();
 }
 const watchEnd = new IntersectionObserver(e => { if (e.some(x => x.isIntersecting)) loadFree(); }, { rootMargin: '400px' });
 
@@ -250,7 +271,7 @@ async function loadAlbum(id) {
   if (page().arg === id) draw();
 }
 const freeTrack = id => [...free.open.values()].flatMap(e => e.tracks || []).find(t => t.id === id) || downloads.jobs.get(id)?.song;
-function stopPreview() { if (!previewing) return; previewing = ''; preview.pause(); preview.removeAttribute('src'); if (page().name === 'freeAlbum') draw(); }
+function stopPreview() { if (!previewing) return; previewing = ''; preview.pause(); preview.removeAttribute('src'); if (page().name.startsWith('free')) draw(); }
 preview.addEventListener('ended', stopPreview);
 preview.addEventListener('error', () => { if (previewing) { stopPreview(); toast("This preview couldn't be played."); } });
 
@@ -313,7 +334,7 @@ const actions = {
     const kept = await navigator.storage?.persisted?.().catch(() => false);
     sheet(`<h2>Settings</h2><p>${count(library.tracks.length)}, ${megabytes(library.bytes)} on this device.${quota ? ` About ${megabytes(quota - usage)} left for more.` : ''}</p>
       <p style="margin-top:12px">Your music is stored only in this app on this device. Deleting the app deletes the songs in it, so keep your original files.${kept ? '' : ' If the device runs very low on space, it may also clear them.'}</p>
-      <p style="margin-top:12px" class="soft">Free Music lists releases that their labels published under free licences on the <a href="https://archive.org/details/netlabels" target="_blank" rel="noopener">Internet Archive</a>.</p>
+      <p style="margin-top:12px" class="soft">Free Music lists releases published under free licences by <a href="https://archive.org/details/netlabels" target="_blank" rel="noopener">small labels</a> and <a href="https://archive.org/details/jamendo-albums" target="_blank" rel="noopener">Jamendo artists</a>, from the copies kept by the Internet Archive.</p>
       <div class="pair"><button class="pill main" data-act="closeSheet">Done</button></div>`);
   },
 
