@@ -1,6 +1,7 @@
 import * as db from './db.js';
 import { readTags } from './tags.js';
 import { uid, readableTitle, saveURL } from './core.js';
+import { keyOf, merge, pack, snapshot } from './sync.js';
 
 const PLAYABLE = /\.(mp3|m4a|m4b|aac|wav|aiff?|flac|caf)$/i;
 const TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', m4b: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', aif: 'audio/aiff', aiff: 'audio/aiff', flac: 'audio/flac', caf: 'audio/x-caf' };
@@ -8,14 +9,17 @@ const typeOf = name => TYPES[name.split('.').pop().toLowerCase()] || 'audio/mpeg
 
 /** Your songs and playlists. Emits "change" whenever they differ. */
 export class Library extends EventTarget {
-  tracks = []; playlists = [];
+  /** `waiting`: songs your other device has, whose files aren't here yet. */
+  tracks = []; playlists = []; waiting = [];
+  #gone = JSON.parse(localStorage.getItem('tonearm-gone') || '{}');
   #byId = new Map(); #art = new Map();
 
   async open() {
     const [tracks, playlists, art] = await Promise.all([db.all('tracks'), db.all('playlists'), db.all('art')]);
-    this.tracks = tracks;
+    this.tracks = tracks.filter(t => !t.away);
+    this.waiting = tracks.filter(t => t.away);
     this.playlists = playlists.sort((a, b) => a.made - b.made);
-    tracks.forEach(t => this.#byId.set(t.id, t));
+    this.tracks.forEach(t => this.#byId.set(t.id, t));
     art.forEach(a => this.#art.set(a.id, URL.createObjectURL(a.blob)));
   }
 
@@ -27,6 +31,8 @@ export class Library extends EventTarget {
   has(source) { return this.tracks.some(t => t.source === source); }
   async file(id) { return (await db.get('files', id))?.blob; }
   get bytes() { return this.tracks.reduce((sum, t) => sum + (t.bytes || 0), 0); }
+
+  #forget(key) { this.#gone[key] = Date.now(); localStorage.setItem('tonearm-gone', JSON.stringify(this.#gone)); }
 
   // --- Adding ---
 
@@ -61,15 +67,19 @@ export class Library extends EventTarget {
     this.#changed();
   }
 
-  async #save(blob, details, picture) {
+  async #save(blob, details, picture, ready) {
     const duration = await lengthOf(blob);
     if (!duration) throw new Error('unplayable');
-    const cover = picture && await shrink(picture);
+    const cover = ready ? picture : picture && await shrink(picture);
     const art = cover && await fingerprint(cover);
-    const track = { id: uid(), added: Date.now(), favourite: false, duration, bytes: blob.size, art, ...details };
+    // A song that was waiting for its file keeps its place in playlists and favourites.
+    const expected = this.waiting.find(t => keyOf(t) === keyOf(details));
+    const track = { id: uid(), added: Date.now(), favourite: false, ...details, ...expected, duration, bytes: blob.size, art };
+    delete track.away;
     const isNewArt = art && !this.#art.has(art);
     await db.addSong(track, blob, isNewArt ? { id: art, blob: cover } : undefined);
     if (isNewArt) this.#art.set(art, URL.createObjectURL(cover));
+    this.waiting = this.waiting.filter(t => t.id !== track.id);
     this.tracks.push(track);
     this.#byId.set(track.id, track);
   }
@@ -79,26 +89,36 @@ export class Library extends EventTarget {
   async edit(id, changes) {
     const track = this.track(id);
     if (!track) return;
+    changes = { ...changes, updated: Date.now() };
     await db.put('tracks', { ...track, ...changes });
     Object.assign(track, changes);
     this.#changed();
   }
 
   async remove(id) {
+    this.#forget(keyOf(this.track(id)));
+    await this.#drop(id);
+    for (const list of this.playlists) if (list.ids.includes(id)) await this.#put({ ...list, ids: list.ids.filter(x => x !== id) });
+    this.#changed();
+  }
+
+  async #drop(id) {
     const { art } = this.track(id);
     const lastUse = art && !this.tracks.some(t => t.id !== id && t.art === art);
     await db.removeSong(id, lastUse ? art : undefined);
     if (lastUse) { URL.revokeObjectURL(this.#art.get(art)); this.#art.delete(art); }
     this.tracks = this.tracks.filter(t => t.id !== id);
     this.#byId.delete(id);
-    for (const list of this.playlists) if (list.ids.includes(id)) await this.savePlaylist({ ...list, ids: list.ids.filter(x => x !== id) });
-    this.#changed();
   }
 
-  async savePlaylist(list) {
+  async #put(list) {
     await db.put('playlists', list);
     const at = this.playlists.findIndex(p => p.id === list.id);
     if (at < 0) this.playlists.push(list); else this.playlists[at] = list;
+  }
+
+  async savePlaylist(list) {
+    await this.#put({ ...list, updated: Date.now() });
     this.#changed();
   }
 
@@ -109,9 +129,68 @@ export class Library extends EventTarget {
   }
 
   async removePlaylist(id) {
+    this.#forget(id);
+    await this.#dropPlaylist(id);
+    this.#changed();
+  }
+
+  async #dropPlaylist(id) {
     await db.remove('playlists', id);
     this.playlists = this.playlists.filter(p => p.id !== id);
+  }
+
+  // --- Your other device ---
+
+  get snapshot() { return snapshot({ tracks: this.tracks, waiting: this.waiting, playlists: this.playlists, gone: this.#gone }); }
+
+  /** A file with your playlists, favourites and song list, plus the songs in `tracks`. */
+  async pack(tracks) {
+    const files = await Promise.all(tracks.map(async t => ({ key: keyOf(t), blob: await this.file(t.id), art: t.art, cover: t.art && (await db.get('art', t.art))?.blob })));
+    return pack(this.snapshot, files.filter(f => f.blob));
+  }
+
+  /** Takes over what the other device has. Songs without a file join `waiting`. Returns the ids of songs deleted there. */
+  async join(theirs) {
+    const both = merge(this.snapshot, theirs), kept = new Map(both.songs.map(s => [keyOf(s), s])), removed = [];
+    for (const t of [...this.tracks]) {
+      const s = kept.get(keyOf(t));
+      if (!s) { removed.push(t.id); await this.#drop(t.id); continue; }
+      const { title, artist, album, favourite, added, updated } = s;
+      await db.put('tracks', { ...t, title, artist, album, favourite, added, updated });
+      Object.assign(t, { title, artist, album, favourite, added, updated });
+    }
+    const here = new Set(this.tracks.map(keyOf));
+    for (const t of this.waiting) if (!kept.has(keyOf(t))) await db.remove('tracks', t.id);
+    this.waiting = both.songs.filter(s => !here.has(keyOf(s))).map(s => ({ ...s, away: true }));
+    for (const t of this.waiting) await db.put('tracks', t);
+
+    const ids = new Map([...this.tracks, ...this.waiting].map(t => [keyOf(t), t.id])), lists = new Set(both.playlists.map(p => p.id));
+    for (const p of [...this.playlists]) if (!lists.has(p.id)) await this.#dropPlaylist(p.id);
+    for (const { keys, ...p } of both.playlists) await this.#put({ ...p, ids: keys.map(k => ids.get(k)) });
+    this.playlists.sort((a, b) => a.made - b.made);
+    this.#gone = both.gone;
+    localStorage.setItem('tonearm-gone', JSON.stringify(both.gone));
     this.#changed();
+    return removed;
+  }
+
+  /** Gives waiting songs their files. */
+  async receive(files, covers, onProgress) {
+    const result = { added: 0, failed: 0, full: false }, due = this.waiting.filter(t => files.has(keyOf(t)));
+    for (const [i, t] of due.entries()) {
+      onProgress(i + 1, due.length);
+      try {
+        const blob = files.get(keyOf(t)), cover = covers.get(t.art);
+        const copy = async b => new Blob([await b.arrayBuffer()], { type: b.type });
+        await this.#save(await copy(blob), t, cover && await copy(cover), true);
+        result.added++;
+      } catch (error) {
+        if (error?.name === 'QuotaExceededError') { result.full = true; break; }
+        result.failed++;
+      }
+    }
+    this.#changed();
+    return result;
   }
 }
 

@@ -1,6 +1,7 @@
 import * as core from './core.js';
 import { Library, Downloads } from './library.js';
 import { Player } from './player.js';
+import { asDownload, isFree, keyOf, unpack } from './sync.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -14,6 +15,7 @@ const ICONS = {
   heart: 'M12 20C5 15 3 12 3 8.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 9 1.5C21 12 19 15 12 20z', more: 'M5 11.5v1M12 11.5v1M19 11.5v1', plus: 'M12 5v14M5 12h14',
   back: 'M15 5l-7 7 7 7', down: 'M5 9l7 7 7-7', list: 'M4 6h16M4 12h16M4 18h10', moon: 'M20 14A8 8 0 1 1 10 4a7 7 0 0 0 10 10z', check: 'M4 12l5 5L20 6',
   note: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18', bin: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', edit: 'M4 20l1-5L16 4l4 4L9 19z',
+  sync: 'M4 10a8 8 0 0 1 14-4l2 2M20 3v5h-5M20 14a8 8 0 0 1-14 4l-2-2M4 21v-5h5',
   gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4', retry: 'M4 12a8 8 0 1 0 3-6M4 4v4h4', sort: 'M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4', x: 'M6 6l12 12M18 6L6 18',
 };
 const icon = (name, solid) => `<svg viewBox="0 0 24 24" aria-hidden="true"${solid ? ' class="solid"' : ''}><path d="${ICONS[name]}"/></svg>`;
@@ -52,20 +54,20 @@ const header = (title, buttons = '') => `<header><h1>${esc(title)}</h1>${buttons
 const backBar = (buttons = '') => `<header>${iconButton('back', 'back', 'Back')}<span style="flex:1"></span>${buttons}</header>`;
 const hero = (title, sub, cover, extra) => `<div class="hero">${art(title, cover)}<div><h1>${esc(title)}</h1><p class="soft">${esc(sub)}</p></div>${extra}</div>`;
 const empty = (title, text, button = '') => `<div class="empty"><h2>${title}</h2><p class="soft">${text}</p>${button}</div>`;
-const getMusic = `<button class="pill main" data-act="tab" data-arg="free">${icon('free')}Download free music</button><button class="pill" data-act="addFiles">${icon('plus')}Add files from this device</button>`;
+const getMusic = `<button class="pill main" data-act="tab" data-arg="free">${icon('free')}Download free music</button><button class="pill" data-act="addFiles">${icon('plus')}Add files from this device</button><button class="pill" data-act="sync">${icon('sync')}Get music from my other device</button>`;
 
 // --- Screens ---
 
 const screens = {
   home() {
-    if (!library.tracks.length) return header('Home', iconButton('settings', 'gear', 'Settings')) + installNote() + empty('Get your first songs', 'Download free albums from the internet, or add music files you already have on this device.', getMusic);
+    if (!library.tracks.length) return header('Home', iconButton('sync', 'sync', 'Sync iPhone and iPad') + iconButton('settings', 'gear', 'Settings')) + installNote() + empty('Get your first songs', 'Download free albums from the internet, or add music files you already have on this device.', getMusic);
     const newest = core.sortSongs(library.tracks, 'added'), all = new Map(core.albums(library.tracks).map(a => [a.key, a]));
     const recent = [...new Set(newest.map(t => t.album.toLowerCase()))].slice(0, 12).map(k => all.get(k));
     const liked = library.tracks.filter(t => t.favourite);
-    return header('Home', iconButton('settings', 'gear', 'Settings')) + installNote()
+    return header('Home', iconButton('sync', 'sync', 'Sync iPhone and iPad') + iconButton('settings', 'gear', 'Settings')) + installNote()
       + `<div class="pair"><button class="pill main" data-act="shuffleEverything">${icon('shuffle')}Shuffle all</button><button class="pill" data-act="tab" data-arg="free">${icon('free')}Get free music</button></div>
       <section><h2>Recently added</h2><div class="shelf">${recent.map(albumTile).join('')}</div></section>`
-      + (library.playlists.length ? `<section><h2>Playlists</h2><div class="shelf">${library.playlists.map(p => tile('playlist', p.id, p.name, count(p.ids.length), listArt(p))).join('')}</div></section>` : '')
+      + (library.playlists.length ? `<section><h2>Playlists</h2><div class="shelf">${library.playlists.map(p => tile('playlist', p.id, p.name, count(library.list(p.ids).length), listArt(p))).join('')}</div></section>` : '')
       + (liked.length ? `<section><h2>Favourites</h2>${songs(liked)}</section>` : '');
   },
 
@@ -77,7 +79,7 @@ const screens = {
       artists: () => { const list = core.artists(found); return list.length ? `<ul class="rows">${list.map(a => `<li><button class="row" data-act="artist" data-arg="${esc(a.key)}"><span class="cut">${esc(a.name)}</span><small class="count">${count(a.tracks.length)}</small></button></li>`).join('')}</ul>` : ''; },
       playlists: () => {
         const list = library.playlists.filter(p => p.name.toLowerCase().includes(state.search.toLowerCase()));
-        return `<button class="pill" data-act="newPlaylist">${icon('plus')}New playlist</button><ul class="rows" style="margin-top:12px">${list.map(p => `<li><button class="row" data-act="playlist" data-arg="${p.id}">${art(p.name, listArt(p))}<span class="cut">${esc(p.name)}</span><small class="count">${count(p.ids.length)}</small></button></li>`).join('')}</ul>`;
+        return `<button class="pill" data-act="newPlaylist">${icon('plus')}New playlist</button><ul class="rows" style="margin-top:12px">${list.map(p => `<li><button class="row" data-act="playlist" data-arg="${p.id}">${art(p.name, listArt(p))}<span class="cut">${esc(p.name)}</span><small class="count">${count(library.list(p.ids).length)}</small></button></li>`).join('')}</ul>`;
       },
     }[s]();
     return header('Library', (s === 'songs' ? iconButton('sort', 'sort', 'Sort songs') : '') + iconButton('addMusic', 'plus', 'Add music'))
@@ -129,6 +131,19 @@ const screens = {
       <ul class="rows" style="margin:14px 0">${sites.map((s, i) => `<li><a class="row" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer"><span class="num on">${icon('globe')}</span><span><span class="cut">${esc(s.name)}</span><small class="cut">${esc(new URL(s.url).host)}</small></span></a>${iconButton('siteMenu', 'more', `More for ${s.name}`, { arg: i })}</li>`).join('')}</ul>
       <div class="note"><b>Getting a song from a website into Tonearm</b><ol><li>Tap the site above and download the song there. If nothing downloads, open the site in Safari itself.</li><li>Safari saves it in the Files app, usually in Downloads.</li><li>Come back here, tap “Add files from this device” and choose the song.</li></ol>
       <p style="margin-top:12px"><button class="pill" data-act="addFiles">${icon('plus')}Add files from this device</button></p></div>`;
+  },
+
+  sync() {
+    const all = library.tracks.filter(t => !isFree(t)), due = newForOther(), waiting = library.waiting, own = waiting.filter(t => !isFree(t)).length;
+    return backBar() + header('iPhone and iPad') + `<p class="soft" style="margin-bottom:14px">Make both devices match: songs, playlists, favourites and deletions. Your music goes only where you send it, never anywhere public.</p>
+      <div class="note"><b>1. On the device with the newest changes</b><p style="margin:6px 0 12px">Tap below, then choose AirDrop and your other device. Or choose “Save to Files” and pick OneDrive or iCloud Drive. OneDrive is listed there once its app is installed.</p>
+        <button class="pill main" data-act="sendSync">${icon('sync')}Send to my other device</button>
+        <p class="soft" style="margin-top:10px">${due.length ? `Includes ${count(due.length)} from your own files, ${megabytes(due.reduce((n, t) => n + t.bytes, 0))}.` : 'Includes your playlists, favourites and song list.'} Free downloads aren't in the file, because the other device downloads them itself.</p>
+        ${due.length < all.length ? '<p style="margin-top:10px"><button class="pill" data-act="sendSync" data-arg="all">Send all my own files again</button></p>' : ''}</div>
+      <div class="note"><b>2. On the other device</b><p style="margin:6px 0 12px">Open Tonearm, come to this page, tap below and choose the Tonearm file. It is in Files: under OneDrive or iCloud Drive if you saved it there, or usually under Downloads after AirDrop.</p>
+        <button class="pill" data-act="openSync">${icon('plus')}Open the Tonearm file</button></div>
+      <p class="soft" style="margin:14px 0">If you changed things on both devices, do the same once more in the other direction.</p>
+      ${waiting.length ? `<section><h2>Still on their way</h2>${own ? `<p class="soft">${count(own)} of your own must be sent from the other device.</p>` : ''}<ul class="rows">${waiting.map(t => `<li><span class="row"><span><span class="cut">${esc(t.title)}</span><small class="cut">${esc(t.artist)}</small></span></span>${isFree(t) ? downloadButton(asDownload(t)) : ''}</li>`).join('')}</ul></section>` : ''}`;
   },
 
   freeAlbum(id) {
@@ -343,11 +358,22 @@ const actions = {
     const { quota = 0, usage = 0 } = await navigator.storage?.estimate?.().catch(() => ({})) || {};
     const kept = await navigator.storage?.persisted?.().catch(() => false);
     sheet(`<h2>Settings</h2><p>${count(library.tracks.length)}, ${megabytes(library.bytes)} on this device.${quota ? ` About ${megabytes(quota - usage)} left for more.` : ''}</p>
-      <p style="margin-top:12px">Your music is stored only in this app on this device. Deleting the app deletes the songs in it, so keep your original files.${kept ? '' : ' If the device runs very low on space, it may also clear them.'}</p>
+      <p style="margin-top:12px">Your music is stored only in this app on this device. Deleting the app deletes the songs in it, so keep your original files. To have it on your iPhone and iPad, use <button class="on" data-act="sync">Sync iPhone and iPad</button>.${kept ? '' : ' If the device runs very low on space, it may also clear them.'}</p>
       <p style="margin-top:12px" class="soft">Free Music lists releases published under free licences by <a href="https://archive.org/details/netlabels" target="_blank" rel="noopener">small labels</a> and <a href="https://archive.org/details/jamendo-albums" target="_blank" rel="noopener">Jamendo artists</a>, from the copies kept by the Internet Archive.</p>
       <div class="pair"><button class="pill main" data-act="closeSheet">Done</button></div>`);
   },
 
+  sync: () => { $('sheet').close(); go('sync'); },
+  async sendSync(all) {
+    sheet('<h2>Getting your music ready</h2><p>One moment…</p>');
+    const file = new File([await library.pack(all ? library.tracks.filter(t => !isFree(t)) : newForOther())], `Tonearm ${new Date().toISOString().slice(0, 10)}.tonearm`, { type: 'application/octet-stream' });
+    // Sharing has to start inside a tap, so the file is made first and sent with a second tap.
+    formSheet('Ready to send', `<p>${file.size > 1e6 ? megabytes(file.size) : 'Less than 1 MB'}. Choose AirDrop, or “Save to Files” and then OneDrive or iCloud Drive.</p>`, 'Send', () => {
+      if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] }).catch(error => { if (error.name !== 'AbortError') saveFile(file); });
+      saveFile(file);
+    });
+  },
+  openSync() { $('syncFile').click(); },
   sites: () => go('sites'),
   editSite(i) {
     const old = sites[i];
@@ -374,10 +400,36 @@ const actions = {
     preview.play().catch(() => {});
     draw();
   },
-  download(id) { downloads.start([freeTrack(id)]); keepStorage(); }, cancel: id => downloads.cancel(id),
+  download(id) { downloads.start([freeTrack(id) || asDownload(library.waiting.find(t => t.source === id))]); keepStorage(); }, cancel: id => downloads.cancel(id),
   downloadAll(id) { downloads.start(free.open.get(id).tracks); keepStorage(); },
   downloads: showDownloads,
 };
+/** Your own songs that the other device didn't have when it last sent its list. */
+function newForOther() {
+  const held = new Set(JSON.parse(localStorage.getItem('tonearm-other') || '[]'));
+  return library.tracks.filter(t => !isFree(t) && !held.has(keyOf(t)));
+}
+function saveFile(file) {
+  const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+const fetchWaiting = () => downloads.start(library.waiting.filter(isFree).map(asDownload));
+async function takeSync(file) {
+  sheet('<h2>Matching your devices</h2><p id="adding">Starting…</p>');
+  try {
+    const { theirs, files, covers } = await unpack(file);
+    for (const id of await library.join(theirs)) await player.trackRemoved(id);
+    const r = await library.receive(files, covers, (n, all) => { $('adding').textContent = `Song ${n} of ${all}. Keep Tonearm open.`; });
+    localStorage.setItem('tonearm-other', JSON.stringify(theirs.held));
+    fetchWaiting();
+    const coming = library.waiting.filter(isFree).length;
+    toast([r.added ? `Added ${count(r.added)}.` : 'This device is up to date.', coming && `Downloading ${coming} more. Keep Tonearm open.`, r.failed && `${r.failed} couldn't be played on this device.`, r.full && 'This device is out of space.'].filter(Boolean).join(' '));
+  } catch (error) {
+    toast(error.message === 'incomplete' ? 'That file isn’t complete. Send it again.' : error.message === 'not-tonearm' || error instanceof SyntaxError ? 'That isn’t a Tonearm file.' : error.name === 'QuotaExceededError' ? 'This device is out of space.' : 'That didn’t work. Please try again.');
+  }
+  $('sheet').close();
+}
 function showDownloads() {
   sheet(`<h2>Downloads</h2><p class="soft">Keep Tonearm open while songs download.</p><ul class="rows">${[...downloads.jobs.values()].map(j => `<li><span class="row"><span><span class="cut">${esc(j.song.title)}</span><small class="cut${j.error ? ' danger' : ''}">${esc(j.error || j.song.artist)}</small></span></span>${downloadButton(j.song)}</li>`).join('')}</ul>${downloads.jobs.size ? '' : '<p>All done. The songs are in your library.</p>'}<div class="pair"><button class="pill main" data-act="closeSheet">Done</button></div>`);
   $('sheet').dataset.showing = 'downloads';
@@ -410,6 +462,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', async e => {
   if (e.target.id === 'seek') { state.dragging = false; player.seek(Number(e.target.value)); }
+  if (e.target.id === 'syncFile' && e.target.files.length) { const [file] = e.target.files; e.target.value = ''; keepStorage(); return takeSync(file); }
   if (e.target.id !== 'files' || !e.target.files.length) return;
   const files = [...e.target.files];
   e.target.value = '';
@@ -430,5 +483,5 @@ downloads.addEventListener('change', () => { redraw(); if ($('sheet').dataset.sh
 downloads.addEventListener('progress', ({ detail: job }) => document.querySelectorAll('[data-job]').forEach(r => { if (r.dataset.job === job.song.id) r.style.setProperty('--at', `${job.progress * 100}%`); }));
 
 window.TONEARM_PREVIEW?.({ library, player });
-try { await library.open(); draw(); } catch { $('view').innerHTML = empty("Tonearm can't open its storage", 'Private browsing blocks it. Open Tonearm in a normal tab or from your Home Screen.'); }
+try { await library.open(); draw(); if (library.waiting.length && navigator.onLine) fetchWaiting(); } catch { $('view').innerHTML = empty("Tonearm can't open its storage", 'Private browsing blocks it. Open Tonearm in a normal tab or from your Home Screen.'); }
 if ('serviceWorker' in navigator && !window.TONEARM_PREVIEW) navigator.serviceWorker.register('sw.js');

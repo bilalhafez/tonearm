@@ -1,7 +1,7 @@
 // Keeps a copy of the app itself so it opens without a connection. Songs are
 // not in here; they are in the database (see db.js).
 const CACHE = 'tonearm-app';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'db.js', 'library.js', 'player.js', 'tags.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'db.js', 'library.js', 'player.js', 'sync.js', 'tags.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))); });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));

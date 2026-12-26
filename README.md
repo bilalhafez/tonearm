@@ -18,16 +18,23 @@ After a minute or two the app is at `https://<your GitHub name>.github.io/tonear
 3. Open Tonearm from the new icon before you add any music. The installed app
    keeps its own songs, separate from Safari.
 
+## Keep both devices the same
+
+Tap the two arrows at the top of Home. One device makes a file with your songs,
+playlists and favourites; send it by AirDrop, OneDrive or iCloud Drive and open it in Tonearm on
+the other. Your music never goes into this repository.
+
 Keep your original music files: deleting the app deletes the songs inside it.
 
 ## For developers
 
 There is no build step. Serve the folder with any web server.
-`npm test` runs the tests for `core.js`.
+`npm test` runs the tests for `core.js` and `sync.js`.
 
 - `core.js`: the queue, sorting and the Internet Archive's formats
 - `tags.js`: reads titles and covers from music files
 - `db.js`, `library.js`: storage, importing and downloads
 - `player.js`: playback, including the lock screen
+- `sync.js`: matching two devices, and the file that goes between them
 - `app.js`, `style.css`: the screens
 - `sw.js`: lets the app open offline
