@@ -13,7 +13,7 @@ const ICONS = {
   shuffle: 'M3 7h4l10 10h4M3 17h4l3-3M14 10l3-3h4M18 4l3 3-3 3M18 14l3 3-3 3', repeat: 'M4 11V9a3 3 0 0 1 3-3h13M17 3l3 3-3 3M20 13v2a3 3 0 0 1-3 3H4M7 21l-3-3 3-3',
   heart: 'M12 20C5 15 3 12 3 8.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 9 1.5C21 12 19 15 12 20z', more: 'M5 11.5v1M12 11.5v1M19 11.5v1', plus: 'M12 5v14M5 12h14',
   back: 'M15 5l-7 7 7 7', down: 'M5 9l7 7 7-7', list: 'M4 6h16M4 12h16M4 18h10', moon: 'M20 14A8 8 0 1 1 10 4a7 7 0 0 0 10 10z', check: 'M4 12l5 5L20 6',
-  note: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', bin: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', edit: 'M4 20l1-5L16 4l4 4L9 19z',
+  note: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18', bin: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', edit: 'M4 20l1-5L16 4l4 4L9 19z',
   gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4', retry: 'M4 12a8 8 0 1 0 3-6M4 4v4h4', sort: 'M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4', x: 'M6 6l12 12M18 6L6 18',
 };
 const icon = (name, solid) => `<svg viewBox="0 0 24 24" aria-hidden="true"${solid ? ' class="solid"' : ''}><path d="${ICONS[name]}"/></svg>`;
@@ -28,6 +28,7 @@ const preview = new Audio();
 let previewing = '';
 const saved = JSON.parse(localStorage.getItem('tonearm') || '{}');
 const state = { tab: 'home', stack: [], section: saved.section || 'songs', order: saved.order || 'title', search: '', queueOpen: false, editing: false, dragging: false };
+let sites = JSON.parse(localStorage.getItem('tonearm-sites') || '[]');
 const free = { typed: '', genre: '', page: 0, albums: [], more: true, loading: false, error: '', ticket: 0, open: new Map(), songs: [], finding: false, loose: false };
 let shown = []; // Songs on screen, in order: what a tap on one of them plays.
 let confirmed; // What the open sheet's main button does.
@@ -87,9 +88,10 @@ const screens = {
 
   free() {
     const active = downloads.jobs.size;
-    return header('Free Music', active ? iconButton('downloads', 'free', `Downloads: ${active}`, { on: true }) : '')
+    return header('Free Music', (active ? iconButton('downloads', 'free', `Downloads: ${active}`, { on: true }) : ''))
       + `<form data-act="findFree"><input id="findFree" class="field" type="search" enterkeyhint="search" placeholder="Song, artist or style" aria-label="Search free music" value="${esc(free.typed)}" autocomplete="off"></form>
       <p class="soft" style="margin-bottom:14px">Type a song's name, or tap an album. Downloaded songs go to your Library and play offline.</p>
+      <p style="margin-bottom:14px"><button class="pill" data-act="sites">${icon('globe')}My websites</button></p>
       <div class="chips">${GENRES.map(g => `<button data-act="genre" data-arg="${g}" aria-pressed="${g === free.genre}">${g[0].toUpperCase() + g.slice(1)}</button>`).join('')}</div>
       ${free.songs.length ? `<section><h2>Songs</h2>${free.loose ? `<p class="soft">No exact match for “${esc(free.typed)}”. These are the closest free songs.</p>` : ''}<ul class="rows">${free.songs.map(freeRow).join('')}</ul></section>`
         : free.finding ? '<p class="soft" style="margin-bottom:16px">Looking for songs…</p>' : ''}
@@ -119,6 +121,14 @@ const screens = {
     return backBar(iconButton('playlistMenu', 'more', 'Playlist options', { arg: id })) + hero(p.name, count(tracks.length), listArt(p), playButtons(!tracks.length))
       + (state.editing ? '<p style="text-align:center"><button class="pill" data-act="doneEditing">Done</button></p>' : '')
       + (tracks.length ? songs(tracks) : empty('Nothing here yet', 'Tap the three dots beside any song, then “Add to playlist”.'));
+  },
+
+  sites() {
+    return backBar() + header('My websites') + `<p class="soft" style="margin-bottom:14px">Save the sites where you get music. Tonearm opens them for you, but doesn't search them or check what they offer.</p>
+      <button class="pill main" data-act="editSite" data-arg="">${icon('plus')}Add a website</button>
+      <ul class="rows" style="margin:14px 0">${sites.map((s, i) => `<li><a class="row" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer"><span class="num on">${icon('globe')}</span><span><span class="cut">${esc(s.name)}</span><small class="cut">${esc(new URL(s.url).host)}</small></span></a>${iconButton('siteMenu', 'more', `More for ${s.name}`, { arg: i })}</li>`).join('')}</ul>
+      <div class="note"><b>Getting a song from a website into Tonearm</b><ol><li>Tap the site above and download the song there. If nothing downloads, open the site in Safari itself.</li><li>Safari saves it in the Files app, usually in Downloads.</li><li>Come back here, tap “Add files from this device” and choose the song.</li></ol>
+      <p style="margin-top:12px"><button class="pill" data-act="addFiles">${icon('plus')}Add files from this device</button></p></div>`;
   },
 
   freeAlbum(id) {
@@ -338,6 +348,20 @@ const actions = {
       <div class="pair"><button class="pill main" data-act="closeSheet">Done</button></div>`);
   },
 
+  sites: () => go('sites'),
+  editSite(i) {
+    const old = sites[i];
+    formSheet(old ? 'Edit website' : 'Add a website', input('url', 'Web address', old?.url).replace('<input', '<input inputmode="url" autocapitalize="none" autocorrect="off" placeholder="example.org"') + input('name', 'Name (optional)', old?.name), 'Save', f => {
+      const url = core.webAddress(f.url);
+      if (!url) return toast('That isn’t a web address. It should look like example.org.');
+      const site = { url, name: f.name.trim() || new URL(url).host.replace(/^www\./, '') };
+      if (old) sites[i] = site; else sites.push(site);
+      saveSites();
+    });
+  },
+  siteMenu(i) { sheet(`<h2 class="cut">${esc(sites[i].name)}</h2>${act('editSite', i, 'edit', 'Edit')}${act('removeSite', i, 'bin', 'Remove website', true)}`); },
+  removeSite(i) { sites.splice(i, 1); $('sheet').close(); saveSites(); },
+
   genre(g) { free.genre = free.genre === g ? '' : g; loadFree(true); }, retryFree: () => loadFree(true),
   freeAlbum(id) { if (!free.open.has(id)) free.open.set(id, { album: free.albums.find(a => a.id === id) }); go('freeAlbum', id); if (!free.open.get(id).tracks) loadAlbum(id); },
   retryAlbum(id) { loadAlbum(id); draw(); },
@@ -360,6 +384,7 @@ function showDownloads() {
 }
 function ask(title, text, button, yes) { sheet(`<h2>${esc(title)}</h2><p class="soft">${text}</p><form data-act="confirm"><div class="pair"><button type="button" class="pill" data-act="closeSheet">Cancel</button><button class="pill main">${button}</button></div></form>`, yes); }
 const remember = () => localStorage.setItem('tonearm', JSON.stringify({ section: state.section, order: state.order }));
+function saveSites() { localStorage.setItem('tonearm-sites', JSON.stringify(sites)); draw(); }
 /** Asks the browser not to clear the songs when space runs low. */
 const keepStorage = () => navigator.storage?.persist?.().catch(() => {});
 const guard = work => Promise.resolve().then(work).catch(error => toast(error?.name === 'QuotaExceededError' ? 'This device is out of space.' : 'That didn’t work. Please try again.'));

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Queue, findSongs, mainWords, albums, clock, licenceName, matching, parseSearch, parseTime, parseTracks, saveURL, searchURL, searchWords } from '../core.js';
+import { Queue, findSongs, mainWords, albums, clock, licenceName, matching, parseSearch, parseTime, parseTracks, saveURL, searchURL, searchWords, webAddress } from '../core.js';
 
 const ids = ['a', 'b', 'c', 'd', 'e'];
 const order = q => q.entries.map(e => e.trackId).join('');
@@ -92,4 +92,10 @@ test('finds songs by name', () => {
 });
 test('album titles drop a repeated artist name', () => {
   assert.equal(parseSearch({ response: { docs: [{ identifier: 'j', title: 'Ann - Blue', creator: 'Ann' }] } })[0].title, 'Blue');
+});
+test('web addresses', () => {
+  assert.equal(webAddress(' example.org/music '), 'https://example.org/music');
+  assert.equal(webAddress('http://a.example.org:8080/x'), 'http://a.example.org:8080/x');
+  assert.equal(webAddress('example.org:8080'), 'https://example.org:8080/');
+  for (const bad of ['', 'hello', 'javascript:alert(1)', 'data:text/html,x', 'https://', 'file:///a.b', 'two words.org']) assert.equal(webAddress(bad), '', bad);
 });

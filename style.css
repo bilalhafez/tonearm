@@ -58,6 +58,7 @@ section > h2 { margin-bottom: 12px; }
 .rows li { display: flex; align-items: center; gap: 4px; min-height: 62px; border-bottom: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 62px; }
 .row { flex: 1; display: flex; align-items: center; gap: 12px; min-height: 60px; }
 .row > span { flex: 1; }
+a.row { color: inherit; text-decoration: none; }
 .row .art { flex: none; width: 46px; border-radius: 6px; }
 .row .num { flex: none; width: 28px; text-align: center; color: var(--soft); font-variant-numeric: tabular-nums; }
 .row time, .row .count { flex: none; font-size: 14px; color: var(--soft); font-variant-numeric: tabular-nums; }

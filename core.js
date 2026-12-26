@@ -19,6 +19,15 @@ export function parseTime(text) {
 const plain = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 
+/** "example.org/music" as a full web address, or '' if it isn't one. */
+export function webAddress(typed) {
+  const text = typed.trim();
+  try {
+    const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(text) && !/^[^/]+:\d/.test(text) ? text : `https://${text}`);
+    return /^https?:$/.test(url.protocol) && /[^.]\.[^.]/.test(url.hostname) && !url.username ? url.href : '';
+  } catch { return ''; }
+}
+
 export function matching(tracks, text) {
   const words = plain(text).split(/\s+/).filter(Boolean);
   return words.length
