@@ -51,18 +51,18 @@ const header = (title, buttons = '') => `<header><h1>${esc(title)}</h1>${buttons
 const backBar = (buttons = '') => `<header>${iconButton('back', 'back', 'Back')}<span style="flex:1"></span>${buttons}</header>`;
 const hero = (title, sub, cover, extra) => `<div class="hero">${art(title, cover)}<div><h1>${esc(title)}</h1><p class="soft">${esc(sub)}</p></div>${extra}</div>`;
 const empty = (title, text, button = '') => `<div class="empty"><h2>${title}</h2><p class="soft">${text}</p>${button}</div>`;
-const addButton = `<button class="pill main" data-act="addMusic">${icon('plus')}Add my music</button>`;
+const getMusic = `<button class="pill main" data-act="tab" data-arg="free">${icon('free')}Download free music</button><button class="pill" data-act="addFiles">${icon('plus')}Add files from this device</button>`;
 
 // --- Screens ---
 
 const screens = {
   home() {
-    if (!library.tracks.length) return header('Home', iconButton('settings', 'gear', 'Settings')) + installNote() + empty('Add your first songs', 'Bring in music files from the Files app or iCloud Drive, or download free albums from the Free Music tab.', addButton);
+    if (!library.tracks.length) return header('Home', iconButton('settings', 'gear', 'Settings')) + installNote() + empty('Get your first songs', 'Download free albums from the internet, or add music files you already have on this device.', getMusic);
     const newest = core.sortSongs(library.tracks, 'added'), all = new Map(core.albums(library.tracks).map(a => [a.key, a]));
     const recent = [...new Set(newest.map(t => t.album.toLowerCase()))].slice(0, 12).map(k => all.get(k));
     const liked = library.tracks.filter(t => t.favourite);
     return header('Home', iconButton('settings', 'gear', 'Settings')) + installNote()
-      + `<div class="pair"><button class="pill main" data-act="shuffleEverything">${icon('shuffle')}Shuffle all songs</button></div>
+      + `<div class="pair"><button class="pill main" data-act="shuffleEverything">${icon('shuffle')}Shuffle all</button><button class="pill" data-act="tab" data-arg="free">${icon('free')}Get free music</button></div>
       <section><h2>Recently added</h2><div class="shelf">${recent.map(albumTile).join('')}</div></section>`
       + (library.playlists.length ? `<section><h2>Playlists</h2><div class="shelf">${library.playlists.map(p => tile('playlist', p.id, p.name, count(p.ids.length), listArt(p))).join('')}</div></section>` : '')
       + (liked.length ? `<section><h2>Favourites</h2>${songs(liked)}</section>` : '');
@@ -79,16 +79,17 @@ const screens = {
         return `<button class="pill" data-act="newPlaylist">${icon('plus')}New playlist</button><ul class="rows" style="margin-top:12px">${list.map(p => `<li><button class="row" data-act="playlist" data-arg="${p.id}">${art(p.name, listArt(p))}<span class="cut">${esc(p.name)}</span><small class="count">${count(p.ids.length)}</small></button></li>`).join('')}</ul>`;
       },
     }[s]();
-    return header('Library', (s === 'songs' ? iconButton('sort', 'sort', 'Sort songs') : '') + iconButton('addMusic', 'plus', 'Add my music'))
+    return header('Library', (s === 'songs' ? iconButton('sort', 'sort', 'Sort songs') : '') + iconButton('addMusic', 'plus', 'Add music'))
       + `<input id="search" class="field" type="search" placeholder="Songs, artists, albums" aria-label="Search your library" value="${esc(state.search)}" autocomplete="off">
       <div class="chips">${['songs', 'albums', 'artists', 'playlists'].map(n => `<button data-act="section" data-arg="${n}" aria-pressed="${n === s}">${n[0].toUpperCase() + n.slice(1)}</button>`).join('')}</div>`
-      + (body || (state.search ? empty('Nothing found', `No match for “${esc(state.search)}” in your library.`) : empty('No music yet', 'Your songs will be listed here.', addButton)));
+      + (body || (state.search ? empty('Nothing found', `No match for “${esc(state.search)}” in your library.`) : empty('No music yet', 'Songs you download or add are listed here.', getMusic)));
   },
 
   free() {
     const active = downloads.jobs.size;
     return header('Free Music', active ? iconButton('downloads', 'free', `Downloads: ${active}`, { on: true }) : '')
       + `<form data-act="findFree"><input id="findFree" class="field" type="search" enterkeyhint="search" placeholder="Artist, album or style" aria-label="Search free music" value="${esc(free.typed)}" autocomplete="off"></form>
+      <p class="soft" style="margin-bottom:14px">Tap an album, then Download. The songs go to your Library and play offline.</p>
       <div class="chips">${GENRES.map(g => `<button data-act="genre" data-arg="${g}" aria-pressed="${g === free.genre}">${g[0].toUpperCase() + g.slice(1)}</button>`).join('')}</div>
       <div class="grid">${free.albums.map(a => tile('freeAlbum', a.id, a.title, a.artist, core.coverURL(a.id))).join('')}</div>`
       + (free.error ? empty("Couldn't load free music", esc(free.error), '<button class="pill main" data-act="retryFree">Try again</button>')
@@ -262,7 +263,9 @@ const actions = {
   section(name) { state.section = name; remember(); draw(); },
   sort() { sheet(`<h2>Sort songs by</h2>${[['title', 'Title'], ['artist', 'Artist'], ['added', 'Recently added']].map(([id, name]) => act('setSort', id, state.order === id ? 'check' : 'sort', name)).join('')}`); },
   setSort(order) { state.order = order; remember(); $('sheet').close(); draw(); },
-  addMusic() { $('files').click(); },
+  addMusic() { sheet(`<h2>Add music</h2>${act('findFreeMusic', '', 'free', 'Download free music from the internet')}${act('addFiles', '', 'plus', 'Add files from this device')}`); },
+  findFreeMusic() { $('sheet').close(); actions.tab('free'); },
+  addFiles() { $('sheet').close(); $('files').click(); },
 
   playAt: i => { stopPreview(); player.play(shown, Number(i)); }, playAll: () => { stopPreview(); player.play(shown); }, shuffleAll: () => { stopPreview(); player.shuffle(shown); },
   shuffleEverything: () => { stopPreview(); player.shuffle(library.tracks.map(t => t.id)); },
