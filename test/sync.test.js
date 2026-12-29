@@ -63,3 +63,15 @@ test('free songs can be fetched again from the Internet Archive', () => {
   assert.equal(asDownload(t).file, 'd/s.mp3');
   assert.equal(isFree(song('x')), false);
 });
+
+test('albums you made travel without songs, and stay deleted', () => {
+  const lib = (albums, gone = {}) => snapshot({ tracks: [], waiting: [], playlists: [], albums, gone });
+  const names = (a, b) => merge(a, b).albums.map(x => x.name).sort();
+  assert.deepEqual(names(lib([{ name: 'Mine', made: 1 }]), lib([{ name: 'Yours', made: 2 }])), ['Mine', 'Yours']);
+  assert.deepEqual(names(lib([{ name: 'mix', made: 1 }]), lib([{ name: 'MIX', made: 2 }])), ['MIX']);
+  assert.deepEqual(names(lib([{ name: 'Old', made: 1 }]), lib([], { 'album:old': 5 })), []);
+  assert.deepEqual(names(lib([{ name: 'Old', made: 9 }]), lib([], { 'album:old': 5 })), ['Old']);
+  const { albums, ...older } = lib([]); // A file from a version without albums.
+  assert.deepEqual(names(lib([{ name: 'Mine', made: 1 }]), clean(older)), ['Mine']);
+  assert.deepEqual(clean({ albums: [{ name: 'A', made: 3 }, { name: 4 }, null] }).albums, [{ name: 'A', made: 3 }]);
+});

@@ -59,6 +59,12 @@ export function albums(tracks) {
   }).sort((a, b) => byName(a.title, b.title));
 }
 
+/** Adds the albums you made that have no songs yet. `made` is a list of { name }. */
+export function withEmpty(list, made) {
+  const empty = made.map(({ name }) => ({ key: name.toLowerCase(), title: name, artist: 'No songs yet', tracks: [] }));
+  return [...list, ...empty].sort((a, b) => byName(a.title, b.title));
+}
+
 export const artists = tracks => group(tracks, 'artist')
   .map(([key, songs]) => ({ key, name: songs[0].artist, tracks: albums(songs).flatMap(a => a.tracks) }))
   .sort((a, b) => byName(a.name, b.name));

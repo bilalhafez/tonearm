@@ -1,7 +1,7 @@
 import * as db from './db.js';
 import { readTags } from './tags.js';
 import { uid, readableTitle, saveURL } from './core.js';
-import { keyOf, merge, pack, snapshot } from './sync.js';
+import { albumMark, keyOf, merge, pack, snapshot } from './sync.js';
 
 const PLAYABLE = /\.(mp3|m4a|m4b|aac|wav|aiff?|flac|caf)$/i;
 const TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', m4b: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', aif: 'audio/aiff', aiff: 'audio/aiff', flac: 'audio/flac', caf: 'audio/x-caf' };
@@ -11,6 +11,8 @@ const typeOf = name => TYPES[name.split('.').pop().toLowerCase()] || 'audio/mpeg
 export class Library extends EventTarget {
   /** `waiting`: songs your other device has, whose files aren't here yet. */
   tracks = []; playlists = []; waiting = [];
+  /** Albums you made, as { name, made }. They stay until you delete them, even without songs. */
+  albums = JSON.parse(localStorage.getItem('tonearm-albums') || '[]');
   #gone = JSON.parse(localStorage.getItem('tonearm-gone') || '{}');
   #byId = new Map(); #art = new Map();
 
@@ -108,8 +110,24 @@ export class Library extends EventTarget {
   /** An album's songs, with those still waiting for their files, so the album stays together. */
   #inAlbum(key) { return [...this.tracks, ...this.waiting].filter(t => t.album.toLowerCase() === key); }
 
+  /** An album's name as written, or undefined if there is no such album. */
+  albumName(key) { return (this.tracks.find(t => t.album.toLowerCase() === key) || { album: this.#made(key)?.name }).album; }
+  #made(key) { return this.albums.find(a => a.name.toLowerCase() === key); }
+  #setAlbums(albums) { localStorage.setItem('tonearm-albums', JSON.stringify(albums)); this.albums = albums; }
+  #dropAlbum(key) { this.#forget(albumMark(key)); this.#setAlbums(this.albums.filter(a => a.name.toLowerCase() !== key)); }
+
+  newAlbum(name) { this.#setAlbums([...this.albums, { name, made: Date.now() }]); this.#changed(); }
+
   async moveToAlbum(ids, album) { await this.#move(this.list(ids), album); this.#changed(); }
-  async renameAlbum(key, album) { await this.#move(this.#inAlbum(key), album); this.#changed(); }
+  async renameAlbum(key, album) {
+    await this.#move(this.#inAlbum(key), album);
+    if (this.#made(key)) {
+      const to = album.toLowerCase();
+      if (to !== key) this.#dropAlbum(key);
+      this.#setAlbums([...this.albums.filter(a => a.name.toLowerCase() !== to), { name: album, made: Date.now() }]);
+    }
+    this.#changed();
+  }
 
   /** Deletes the album's songs. Returns them, so playback and downloads can let go of them. */
   async removeAlbum(key) {
@@ -119,6 +137,7 @@ export class Library extends EventTarget {
       if (this.track(t.id)) await this.#drop(t.id); else await db.remove('tracks', t.id);
     }
     this.waiting = this.waiting.filter(t => !ids.has(t.id));
+    this.#dropAlbum(key);
     for (const list of [...this.playlists]) if (list.ids.some(id => ids.has(id))) await this.#put({ ...list, ids: list.ids.filter(id => !ids.has(id)) });
     this.#changed();
     return songs;
@@ -170,7 +189,7 @@ export class Library extends EventTarget {
 
   // --- Your other device ---
 
-  get snapshot() { return snapshot({ tracks: this.tracks, waiting: this.waiting, playlists: this.playlists, gone: this.#gone }); }
+  get snapshot() { return snapshot({ tracks: this.tracks, waiting: this.waiting, playlists: this.playlists, albums: this.albums, gone: this.#gone }); }
 
   /** A file with your playlists, favourites and song list, plus the songs in `tracks`. */
   async pack(tracks) {
@@ -197,6 +216,7 @@ export class Library extends EventTarget {
     for (const p of [...this.playlists]) if (!lists.has(p.id)) await this.#dropPlaylist(p.id);
     for (const { keys, ...p } of both.playlists) await this.#put({ ...p, ids: keys.map(k => ids.get(k)) });
     this.playlists.sort((a, b) => a.made - b.made);
+    this.#setAlbums(both.albums);
     this.#gone = both.gone;
     localStorage.setItem('tonearm-gone', JSON.stringify(both.gone));
     this.#changed();

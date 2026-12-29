@@ -50,6 +50,7 @@ const songs = (tracks, numbered) => { shown = tracks.map(t => t.id); return `<ul
 const playButtons = off => `<div class="pair"><button class="pill main" data-act="playAll"${off ? ' disabled' : ''}>${icon('play', true)}Play</button><button class="pill" data-act="shuffleAll"${off ? ' disabled' : ''}>${icon('shuffle')}Shuffle</button></div>`;
 const tile = (act, arg, title, sub, cover, seed = title) => `<button class="tile" data-act="${act}" data-arg="${esc(arg)}">${art(seed, cover)}<b class="cut">${esc(title)}</b><small class="cut">${esc(sub)}</small></button>`;
 const albumTile = a => tile('album', a.key, a.title, a.artist, library.artURL(a.art));
+const emptyAlbums = () => { const full = new Set(library.tracks.map(t => t.album.toLowerCase())); return library.albums.filter(a => !full.has(a.name.toLowerCase())); };
 const listArt = list => library.artURL(library.list(list.ids).find(t => t.art)?.art);
 const header = (title, buttons = '') => `<header><h1>${esc(title)}</h1>${buttons}</header>`;
 const backBar = (buttons = '') => `<header>${iconButton('back', 'back', 'Back')}<span style="flex:1"></span>${buttons}</header>`;
@@ -76,7 +77,11 @@ const screens = {
     const found = core.matching(library.tracks, state.search), s = state.section;
     const body = {
       songs: () => { const list = core.sortSongs(found, state.order); return list.length ? playButtons() + songs(list) : ''; },
-      albums: () => { const list = core.albums(found); return library.tracks.length ? `<button class="pill" data-act="newAlbum">${icon('plus')}New album</button>${list.length ? `<div class="grid" style="margin-top:16px">${list.map(albumTile).join('')}</div>` : ''}` : ''; },
+      albums: () => {
+        const list = core.withEmpty(core.albums(found), emptyAlbums().filter(a => a.name.toLowerCase().includes(state.search.trim().toLowerCase())));
+        if (!list.length && state.search) return '';
+        return `<button class="pill" data-act="newAlbum">${icon('plus')}New album</button>${list.length ? `<div class="grid" style="margin-top:16px">${list.map(albumTile).join('')}</div>` : empty('No albums yet', 'Make one now and add music whenever you like.')}`;
+      },
       artists: () => { const list = core.artists(found); return list.length ? `<ul class="rows">${list.map(a => `<li><button class="row" data-act="artist" data-arg="${esc(a.key)}"><span class="cut">${esc(a.name)}</span><small class="count">${count(a.tracks.length)}</small></button></li>`).join('')}</ul>` : ''; },
       playlists: () => {
         const list = library.playlists.filter(p => p.name.toLowerCase().includes(state.search.toLowerCase()));
@@ -108,6 +113,8 @@ const screens = {
 
   album(key) {
     const a = core.albums(library.tracks.filter(t => t.album.toLowerCase() === key))[0];
+    const made = library.albumName(key);
+    if (!a && made) return backBar(iconButton('albumMenu', 'more', 'Album options', { arg: key })) + hero(made, 'No songs yet', undefined, `<button class="pill main" data-act="fillAlbum" data-arg="${esc(made)}">${icon('plus')}Add songs</button>`);
     if (!a) return backBar() + empty('This album was removed', 'Its songs are no longer in your library.');
     return backBar(iconButton('albumMenu', 'more', 'Album options', { arg: key })) + hero(a.title, a.artist, library.artURL(a.art), playButtons()) + songs(a.tracks, true);
   },
@@ -354,16 +361,18 @@ const actions = {
     f => library.edit(id, { title: f.title.trim() || t.title, artist: f.artist.trim() || t.artist, album: f.album.trim() || t.album }));
   },
   newAlbum() {
-    formSheet('New album', input('name', 'Name'), 'Next', f => {
-      const name = f.name.trim();
+    formSheet('New album', input('name', 'Name'), 'Create', f => {
+      const name = f.name.trim(), old = library.albumName(name.toLowerCase());
       if (!name) return toast('Give the album a name first.');
-      actions.fillAlbum(library.tracks.find(t => t.album.toLowerCase() === name.toLowerCase())?.album || name);
+      if (!old) library.newAlbum(name);
+      showAlbum(name);
+      toast(old ? 'You already have this album.' : `Created “${name}”.`);
     });
   },
   fillAlbum(name) { sheet(`<h2>Add songs to “${esc(name)}”</h2>${act('pickSongs', name, 'note', 'Choose from my library')}${act('addFiles', name, 'plus', 'Add files from this device')}`); },
   pickSongs(name) {
     const others = core.sortSongs(library.tracks.filter(t => t.album.toLowerCase() !== name.toLowerCase()), 'title');
-    if (!others.length) { $('sheet').close(); return toast('All your songs are already in this album.'); }
+    if (!others.length) { $('sheet').close(); return toast(library.tracks.length ? 'All your songs are already in this album.' : 'Your library has no songs yet.'); }
     formSheet(`Add songs to “${name}”`, `<p class="soft">A song can be in one album, so it moves here from its old one.</p><div class="picks">${others.map(t => `<label><input type="checkbox" name="${esc(t.id)}"><span><span class="cut">${esc(t.title)}</span><small class="cut">${esc(t.artist)} · ${esc(t.album)}</small></span></label>`).join('')}</div>`, 'Add', async f => {
       const ids = Object.keys(f);
       if (!ids.length) return toast('No songs chosen.');
@@ -373,12 +382,12 @@ const actions = {
     });
   },
   albumMenu(key) {
-    const name = library.tracks.find(t => t.album.toLowerCase() === key).album;
+    const name = library.albumName(key);
     sheet(`<h2 class="cut">${esc(name)}</h2>${act('fillAlbum', name, 'plus', 'Add songs')}${act('renameAlbum', key, 'edit', 'Rename')}${act('deleteAlbum', key, 'bin', 'Delete album', true)}`);
   },
   deleteAlbum(key) {
     const songs = library.tracks.filter(t => t.album.toLowerCase() === key);
-    ask(`Delete “${songs[0].album}”?`, `This also deletes its ${count(songs.length)} from this device and from your playlists.`, 'Delete album', async () => {
+    ask(`Delete “${library.albumName(key)}”?`, songs.length ? `This also deletes its ${count(songs.length)} from Tonearm and from your playlists.` : 'It has no songs.', 'Delete album', async () => {
       if (page().name === 'album' && page().arg === key) actions.back();
       const gone = await library.removeAlbum(key);
       gone.forEach(t => downloads.cancel(t.source));
@@ -386,7 +395,7 @@ const actions = {
     });
   },
   renameAlbum(key) {
-    const old = library.tracks.find(t => t.album.toLowerCase() === key).album, here = page();
+    const old = library.albumName(key), here = page();
     formSheet('Rename album', input('name', 'Name', old), 'Save', async f => {
       const name = f.name.trim();
       if (!name || name === old) return;

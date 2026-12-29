@@ -9,14 +9,17 @@ export const keyOf = track => track.source || track.origin || track.id;
 const FIELDS = ['id', 'added', 'updated', 'favourite', 'duration', 'bytes', 'art', 'title', 'artist', 'album', 'number', 'origin', 'licence', 'albumId', 'source'];
 
 /** What one device knows. `held` lists the songs whose files it really has. */
-export function snapshot({ tracks, waiting, playlists, gone }) {
+export function snapshot({ tracks, waiting, playlists, albums = [], gone }) {
   const every = [...tracks, ...waiting], keys = new Map(every.map(t => [t.id, keyOf(t)]));
   return {
     songs: every.map(t => Object.fromEntries(FIELDS.filter(f => t[f] !== undefined).map(f => [f, t[f]]))),
     playlists: playlists.map(({ id, name, made, updated, ids }) => ({ id, name, made, updated: updated || made, keys: ids.map(i => keys.get(i)).filter(Boolean) })),
-    gone: { ...gone }, held: tracks.map(keyOf),
+    albums: albums.map(a => ({ ...a })), gone: { ...gone }, held: tracks.map(keyOf),
   };
 }
+
+/** Albums you made are remembered by name, so an album can exist before it has songs. */
+export const albumMark = name => `album:${name.toLowerCase()}`;
 
 const touched = x => Math.max(x.updated || 0, x.added || x.made || 0);
 
@@ -38,7 +41,13 @@ export function merge(mine, theirs) {
   for (const p of theirs.playlists) if (!playlists.has(p.id) || p.updated > playlists.get(p.id).updated) playlists.set(p.id, p);
   for (const [id, p] of playlists) if (gone[id] >= touched(p)) playlists.delete(id);
 
-  return { songs: [...songs.values()], gone, playlists: [...playlists.values()].map(p => ({ ...p, keys: p.keys.filter(k => songs.has(k)) })) };
+  const albums = new Map();
+  for (const a of [...(mine.albums || []), ...(theirs.albums || [])]) {
+    const key = albumMark(a.name);
+    if (!(gone[key] >= a.made) && !(albums.get(key)?.made >= a.made)) albums.set(key, a);
+  }
+
+  return { songs: [...songs.values()], gone, albums: [...albums.values()], playlists: [...playlists.values()].map(p => ({ ...p, keys: p.keys.filter(k => songs.has(k)) })) };
 }
 
 // --- Transfer file: a marker, the length of the details, the details, then the songs ---
@@ -85,6 +94,7 @@ export function clean(raw) {
       licence: /^https?:\/\//.test(s.licence) ? maybe(s.licence) : undefined,
     })),
     playlists: list(raw.playlists).filter(p => id(p?.id)).map(p => ({ id: p.id, name: words(p.name), made: number(p.made), updated: number(p.updated), keys: list(p.keys).map(String) })),
+    albums: list(raw.albums).filter(a => typeof a?.name === 'string' && a.name.trim()).map(a => ({ name: words(a.name), made: number(a.made) })),
     gone: Object.fromEntries(Object.entries(raw.gone || {}).map(([k, t]) => [k, number(t)])),
     held: list(raw.held).map(String),
   };
