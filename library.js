@@ -95,6 +95,16 @@ export class Library extends EventTarget {
     this.#changed();
   }
 
+  /** Songs still waiting for their files are renamed too, so the album stays together. */
+  async renameAlbum(key, album) {
+    const updated = Date.now();
+    for (const t of [...this.tracks, ...this.waiting].filter(t => t.album.toLowerCase() === key)) {
+      await db.put('tracks', { ...t, album, updated });
+      Object.assign(t, { album, updated });
+    }
+    this.#changed();
+  }
+
   async remove(id) {
     this.#forget(keyOf(this.track(id)));
     await this.#drop(id);

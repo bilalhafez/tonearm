@@ -108,7 +108,7 @@ const screens = {
   album(key) {
     const a = core.albums(library.tracks.filter(t => t.album.toLowerCase() === key))[0];
     if (!a) return backBar() + empty('This album was removed', 'Its songs are no longer in your library.');
-    return backBar() + hero(a.title, a.artist, library.artURL(a.art), playButtons()) + songs(a.tracks, true);
+    return backBar(iconButton('renameAlbum', 'edit', 'Rename album', { arg: key })) + hero(a.title, a.artist, library.artURL(a.art), playButtons()) + songs(a.tracks, true);
   },
 
   artist(key) {
@@ -351,6 +351,16 @@ const actions = {
     formSheet('Song details', input('title', 'Title', t.title) + input('artist', 'Artist', t.artist) + input('album', 'Album', t.album)
       + (t.licence || t.albumId ? `<p>Free download: <a href="${esc(t.licence)}" target="_blank" rel="noopener">${core.licenceName(t.licence)}</a>, from the <a href="https://archive.org/details/${encodeURIComponent(t.albumId)}" target="_blank" rel="noopener">Internet Archive</a>.</p>` : ''), 'Save',
     f => library.edit(id, { title: f.title.trim() || t.title, artist: f.artist.trim() || t.artist, album: f.album.trim() || t.album }));
+  },
+  renameAlbum(key) {
+    const old = library.tracks.find(t => t.album.toLowerCase() === key).album, here = page();
+    formSheet('Rename album', input('name', 'Name', old), 'Save', async f => {
+      const name = f.name.trim();
+      if (!name || name === old) return;
+      await library.renameAlbum(key, name);
+      here.arg = name.toLowerCase(); // This page finds its album by name.
+      draw();
+    });
   },
   deleteSong(id) { ask(`Delete “${library.track(id).title}”?`, 'It will be removed from this device and from your playlists.', 'Delete song', async () => { await library.remove(id); await player.trackRemoved(id); }); },
   closeSheet: () => $('sheet').close(),
