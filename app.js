@@ -33,6 +33,7 @@ const state = { tab: 'home', stack: [], section: saved.section || 'songs', order
 let sites = JSON.parse(localStorage.getItem('tonearm-sites') || '[]');
 const free = { typed: '', genre: '', page: 0, albums: [], more: true, loading: false, error: '', ticket: 0, open: new Map(), songs: [], finding: false, loose: false };
 let shown = []; // Songs on screen, in order: what a tap on one of them plays.
+let filesAlbum = ''; // The album that chosen files go into, if you picked one.
 let confirmed; // What the open sheet's main button does.
 
 const GENRES = ['pop', 'house', 'ambient', 'electronic', 'techno', 'hip hop', 'jazz', 'rock', 'folk', 'classical', 'experimental', 'dub'];
@@ -75,7 +76,7 @@ const screens = {
     const found = core.matching(library.tracks, state.search), s = state.section;
     const body = {
       songs: () => { const list = core.sortSongs(found, state.order); return list.length ? playButtons() + songs(list) : ''; },
-      albums: () => { const list = core.albums(found); return list.length ? `<div class="grid">${list.map(albumTile).join('')}</div>` : ''; },
+      albums: () => { const list = core.albums(found); return library.tracks.length ? `<button class="pill" data-act="newAlbum">${icon('plus')}New album</button>${list.length ? `<div class="grid" style="margin-top:16px">${list.map(albumTile).join('')}</div>` : ''}` : ''; },
       artists: () => { const list = core.artists(found); return list.length ? `<ul class="rows">${list.map(a => `<li><button class="row" data-act="artist" data-arg="${esc(a.key)}"><span class="cut">${esc(a.name)}</span><small class="count">${count(a.tracks.length)}</small></button></li>`).join('')}</ul>` : ''; },
       playlists: () => {
         const list = library.playlists.filter(p => p.name.toLowerCase().includes(state.search.toLowerCase()));
@@ -108,7 +109,7 @@ const screens = {
   album(key) {
     const a = core.albums(library.tracks.filter(t => t.album.toLowerCase() === key))[0];
     if (!a) return backBar() + empty('This album was removed', 'Its songs are no longer in your library.');
-    return backBar(iconButton('renameAlbum', 'edit', 'Rename album', { arg: key })) + hero(a.title, a.artist, library.artURL(a.art), playButtons()) + songs(a.tracks, true);
+    return backBar(iconButton('albumMenu', 'more', 'Album options', { arg: key })) + hero(a.title, a.artist, library.artURL(a.art), playButtons()) + songs(a.tracks, true);
   },
 
   artist(key) {
@@ -311,7 +312,7 @@ const actions = {
   setSort(order) { state.order = order; remember(); $('sheet').close(); draw(); },
   addMusic() { sheet(`<h2>Add music</h2>${act('findFreeMusic', '', 'free', 'Download free music from the internet')}${act('addFiles', '', 'plus', 'Add files from this device')}`); },
   findFreeMusic() { $('sheet').close(); actions.tab('free'); },
-  addFiles() { $('sheet').close(); $('files').click(); },
+  addFiles(album) { filesAlbum = album || ''; $('sheet').close(); $('files').click(); },
 
   playAt: i => { stopPreview(); player.play(shown, Number(i)); }, playAll: () => { stopPreview(); player.play(shown); }, shuffleAll: () => { stopPreview(); player.shuffle(shown); },
   shuffleEverything: () => { stopPreview(); player.shuffle(library.tracks.map(t => t.id)); },
@@ -351,6 +352,38 @@ const actions = {
     formSheet('Song details', input('title', 'Title', t.title) + input('artist', 'Artist', t.artist) + input('album', 'Album', t.album)
       + (t.licence || t.albumId ? `<p>Free download: <a href="${esc(t.licence)}" target="_blank" rel="noopener">${core.licenceName(t.licence)}</a>, from the <a href="https://archive.org/details/${encodeURIComponent(t.albumId)}" target="_blank" rel="noopener">Internet Archive</a>.</p>` : ''), 'Save',
     f => library.edit(id, { title: f.title.trim() || t.title, artist: f.artist.trim() || t.artist, album: f.album.trim() || t.album }));
+  },
+  newAlbum() {
+    formSheet('New album', input('name', 'Name'), 'Next', f => {
+      const name = f.name.trim();
+      if (!name) return toast('Give the album a name first.');
+      actions.fillAlbum(library.tracks.find(t => t.album.toLowerCase() === name.toLowerCase())?.album || name);
+    });
+  },
+  fillAlbum(name) { sheet(`<h2>Add songs to “${esc(name)}”</h2>${act('pickSongs', name, 'note', 'Choose from my library')}${act('addFiles', name, 'plus', 'Add files from this device')}`); },
+  pickSongs(name) {
+    const others = core.sortSongs(library.tracks.filter(t => t.album.toLowerCase() !== name.toLowerCase()), 'title');
+    if (!others.length) { $('sheet').close(); return toast('All your songs are already in this album.'); }
+    formSheet(`Add songs to “${name}”`, `<p class="soft">A song can be in one album, so it moves here from its old one.</p><div class="picks">${others.map(t => `<label><input type="checkbox" name="${esc(t.id)}"><span><span class="cut">${esc(t.title)}</span><small class="cut">${esc(t.artist)} · ${esc(t.album)}</small></span></label>`).join('')}</div>`, 'Add', async f => {
+      const ids = Object.keys(f);
+      if (!ids.length) return toast('No songs chosen.');
+      await library.moveToAlbum(ids, name);
+      showAlbum(name);
+      toast(`Added ${count(ids.length)}.`);
+    });
+  },
+  albumMenu(key) {
+    const name = library.tracks.find(t => t.album.toLowerCase() === key).album;
+    sheet(`<h2 class="cut">${esc(name)}</h2>${act('fillAlbum', name, 'plus', 'Add songs')}${act('renameAlbum', key, 'edit', 'Rename')}${act('deleteAlbum', key, 'bin', 'Delete album', true)}`);
+  },
+  deleteAlbum(key) {
+    const songs = library.tracks.filter(t => t.album.toLowerCase() === key);
+    ask(`Delete “${songs[0].album}”?`, `This also deletes its ${count(songs.length)} from this device and from your playlists.`, 'Delete album', async () => {
+      if (page().name === 'album' && page().arg === key) actions.back();
+      const gone = await library.removeAlbum(key);
+      gone.forEach(t => downloads.cancel(t.source));
+      await player.tracksRemoved(gone.map(t => t.id));
+    });
   },
   renameAlbum(key) {
     const old = library.tracks.find(t => t.album.toLowerCase() === key).album, here = page();
@@ -414,6 +447,10 @@ const actions = {
   downloadAll(id) { downloads.start(free.open.get(id).tracks); keepStorage(); },
   downloads: showDownloads,
 };
+function showAlbum(name) {
+  const key = name.toLowerCase();
+  if (page().name === 'album' && page().arg === key) draw(); else go('album', key);
+}
 /** Your own songs that the other device didn't have when it last sent its list. */
 function newForOther() {
   const held = new Set(JSON.parse(localStorage.getItem('tonearm-other') || '[]'));
@@ -478,8 +515,9 @@ document.addEventListener('change', async e => {
   e.target.value = '';
   keepStorage();
   sheet('<h2>Adding your music</h2><p id="adding">Starting…</p>');
-  const r = await library.addFiles(files, (n, all) => { $('adding').textContent = `Song ${n} of ${all}. Keep Tonearm open.`; });
+  const r = await library.addFiles(files, (n, all) => { $('adding').textContent = `Song ${n} of ${all}. Keep Tonearm open.`; }, filesAlbum);
   $('sheet').close();
+  if (filesAlbum && (r.added || r.had)) showAlbum(filesAlbum);
   toast([`Added ${count(r.added)}.`, r.had && `You already had ${r.had}.`, r.failed && `${r.failed} couldn't be played on this device.`, r.full && 'This device is out of space.'].filter(Boolean).join(' '));
 });
 $('sheet').addEventListener('close', () => { delete $('sheet').dataset.showing; });

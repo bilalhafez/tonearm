@@ -36,19 +36,21 @@ export class Library extends EventTarget {
 
   // --- Adding ---
 
-  async addFiles(files, onProgress) {
+  /** With `album`, the songs go into that album whatever their tags say. */
+  async addFiles(files, onProgress, album) {
     const result = { added: 0, had: 0, failed: 0, full: false };
     for (const [i, file] of [...files].entries()) {
       onProgress(i + 1, files.length);
       if (!PLAYABLE.test(file.name)) { result.failed++; continue; }
       const origin = `${file.name}:${file.size}`;
-      if (this.tracks.some(t => t.origin === origin)) { result.had++; continue; }
+      const had = this.tracks.find(t => t.origin === origin);
+      if (had) { result.had++; if (album) await this.#move([had], album); continue; }
       try {
         const buffer = await file.arrayBuffer();
         const tags = readTags(buffer);
         await this.#save(new Blob([buffer], { type: typeOf(file.name) }), {
           title: tags.title || readableTitle(file.name), artist: tags.artist || 'Unknown artist',
-          album: tags.album || 'Unknown album', number: tags.number || 0, origin,
+          album: album || tags.album || 'Unknown album', number: tags.number || 0, origin,
         }, tags.art);
         result.added++;
       } catch (error) {
@@ -56,7 +58,7 @@ export class Library extends EventTarget {
         result.failed++;
       }
     }
-    if (result.added) this.#changed();
+    if (result.added || (album && result.had)) this.#changed();
     return result;
   }
 
@@ -95,14 +97,31 @@ export class Library extends EventTarget {
     this.#changed();
   }
 
-  /** Songs still waiting for their files are renamed too, so the album stays together. */
-  async renameAlbum(key, album) {
+  async #move(tracks, album) {
     const updated = Date.now();
-    for (const t of [...this.tracks, ...this.waiting].filter(t => t.album.toLowerCase() === key)) {
+    for (const t of tracks) {
       await db.put('tracks', { ...t, album, updated });
       Object.assign(t, { album, updated });
     }
+  }
+
+  /** An album's songs, with those still waiting for their files, so the album stays together. */
+  #inAlbum(key) { return [...this.tracks, ...this.waiting].filter(t => t.album.toLowerCase() === key); }
+
+  async moveToAlbum(ids, album) { await this.#move(this.list(ids), album); this.#changed(); }
+  async renameAlbum(key, album) { await this.#move(this.#inAlbum(key), album); this.#changed(); }
+
+  /** Deletes the album's songs. Returns them, so playback and downloads can let go of them. */
+  async removeAlbum(key) {
+    const songs = this.#inAlbum(key), ids = new Set(songs.map(t => t.id));
+    for (const t of songs) {
+      this.#forget(keyOf(t));
+      if (this.track(t.id)) await this.#drop(t.id); else await db.remove('tracks', t.id);
+    }
+    this.waiting = this.waiting.filter(t => !ids.has(t.id));
+    for (const list of [...this.playlists]) if (list.ids.some(id => ids.has(id))) await this.#put({ ...list, ids: list.ids.filter(id => !ids.has(id)) });
     this.#changed();
+    return songs;
   }
 
   async remove(id) {

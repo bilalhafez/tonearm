@@ -101,6 +101,10 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 20px; height:
 #sheet label { display: block; font-size: 14px; color: var(--soft); }
 #sheet label input:not([type=checkbox]) { display: block; margin-top: 4px; font-size: 16px; color: var(--ink); background: var(--bg); }
 #sheet .pair { margin-top: 14px; max-width: none; }
+#sheet .picks { max-height: 45dvh; overflow-y: auto; margin-top: 10px; }
+#sheet .picks label { display: flex; align-items: center; gap: 14px; min-height: 56px; font-size: 16px; color: var(--ink); border-bottom: 1px solid var(--line); }
+.picks label > span { flex: 1; min-width: 0; }
+.picks input { flex: none; width: 22px; height: 22px; accent-color: var(--accent); }
 .danger { color: light-dark(#b3211d, #ff8a80); }
 .ring { width: 26px; height: 26px; border-radius: 50%; background: conic-gradient(var(--accent) var(--at), var(--line) 0); display: grid; place-items: center; }
 .ring::after { content: ''; width: 18px; height: 18px; border-radius: 50%; background: var(--bg); }

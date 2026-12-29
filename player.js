@@ -99,6 +99,12 @@ export class Player extends EventTarget {
     else await this.queueChanged();
   }
 
+  /** Takes them all out before loading, so it never tries to play one that is gone. */
+  async tracksRemoved(ids) {
+    ids.forEach(id => this.queue.removeTrack(id));
+    await this.queueChanged();
+  }
+
   sleep(minutes) {
     clearTimeout(this.#sleepTimer);
     this.sleepAt = minutes ? Date.now() + minutes * 60000 : 0;
