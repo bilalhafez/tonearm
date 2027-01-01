@@ -4,7 +4,8 @@
 # the public internet. Safe to run again: it carries on from where it stopped.
 set -euo pipefail
 
-VERSION=0.66.0
+# The newest Navidrome that runs on macOS 12. From 0.64 on it needs macOS 13.
+VERSION=0.63.2
 HOME_DIR=/opt/navidrome
 MUSIC=/Users/Shared/Music
 SERVICE=/Library/LaunchDaemons/navidrome.plist
@@ -27,10 +28,11 @@ esac
 say "Your Mac may ask for your password. Nothing shows while you type it. That's normal."
 sudo -v
 
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
 if [ ! -x "$HOME_DIR/navidrome" ]; then
   say "1/4  Downloading Navidrome $VERSION..."
-  TMP=$(mktemp -d)
-  trap 'rm -rf "$TMP"' EXIT
   FILE=navidrome_${VERSION}_darwin_$CHIP.tar.gz
   FROM=https://github.com/navidrome/navidrome/releases/download/v$VERSION
   curl -fL --progress-bar -o "$TMP/$FILE" "$FROM/$FILE" || stop "The download failed. Check the internet connection and run this again."
@@ -43,10 +45,11 @@ if [ ! -x "$HOME_DIR/navidrome" ]; then
   fi
   mkdir "$TMP/new"
   tar -xzf "$TMP/$FILE" -C "$TMP/new"
+  chmod 755 "$TMP/new/navidrome"
+  "$TMP/new/navidrome" --version || stop "Navidrome doesn't run on this Mac. Send Claude everything shown in this window."
   sudo mkdir -p "$HOME_DIR"
   sudo chown "$(id -un)" "$HOME_DIR"
   mv "$TMP/new/navidrome" "$HOME_DIR/navidrome"
-  chmod 755 "$HOME_DIR/navidrome"
 else
   say "1/4  Navidrome is already installed."
 fi
@@ -79,6 +82,17 @@ sudo pmset -c sleep 0
 
 say "4/4  Connecting your devices with Tailscale..."
 if [ ! -d "$TAILSCALE_APP" ]; then
+  if [ "${MACOS%%.*}" -eq 12 ]; then
+    # The last Tailscale that runs on macOS 12. The download page only offers newer ones.
+    curl -fL --progress-bar -o "$TMP/ts.zip" https://pkgs.tailscale.com/stable/Tailscale-1.102.4-macos.zip || stop "Tailscale couldn't be downloaded. Send Claude everything shown in this window."
+    ditto -xk "$TMP/ts.zip" "$TMP/ts"
+    # Apple's own check that the app is genuine and unchanged.
+    spctl --assess --type execute "$TMP/ts/Tailscale.app" || stop "The Tailscale download didn't pass Apple's check, so it was not installed."
+    ditto "$TMP/ts/Tailscale.app" "$TAILSCALE_APP"
+    open "$TAILSCALE_APP"
+    say "ONE MORE STEP: Tailscale is open. Allow what it asks for and sign in. Then run this again."
+    exit 0
+  fi
   open https://tailscale.com/download/mac
   say "ONE MORE STEP: install Tailscale from the page that just opened, open it and sign in. Then run this again."
   exit 0
